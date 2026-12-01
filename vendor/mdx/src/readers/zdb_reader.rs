@@ -276,13 +276,9 @@ impl<R: Read + Seek> ZdbReader<R> {
         let mut current = start_index.clone();
         loop {
             if !visited_ref.insert(current.entry_no as u64) {
-                let mut visited_str = String::new();
-                for entry_no in visited_ref.iter() {
-                    let index = self.get_index(*entry_no as EntryNo)?;
-                    visited_str.push_str(&format!("{}: {}\n", index.entry_no, index.key));
-                }
-                visited_str.push_str(&format!("{}: {}\n", current.entry_no, current.key));
-                return Err(ZdbError::invalid_data_format(format!("Cyclic link detected, entry links:\n{}", visited_str) ));
+                // 循环参见不再抛错（否则整个词条加载失败）：对齐 Python 版降级，
+                // 返回起始词条，由上层渲染成「参见词条」提示。
+                return Ok(start_index.clone());
             }
 
             //zdb's content type could be binary, so we need to decode it to string first
@@ -292,15 +288,25 @@ impl<R: Read + Seek> ZdbReader<R> {
                 let content = decode_bytes_to_string(&bin_content, &self.content.meta_info.encoding_obj)?;
 
                 let target_entry_key = content[LINK_PREFIX.len()..].trim_end();
-                let target_entry_index = self.find_first_match(target_entry_key, false, false, true)?;
+                // 先用常规 collation 二分查找；落空时用全量精确扫描兜底（对齐 Python
+                // 版 lookup_key 的字符串比较），解决部分 V3 词典排序与 ICU collation
+                // 不一致导致目标词条「明明存在却找不到」的问题。
+                let mut target_entry_index = self.find_first_match(target_entry_key, false, false, true)?;
+                if target_entry_index.is_none() {
+                    target_entry_index = self.find_exact_key_by_scan(target_entry_key)?;
+                }
                 if let Some(target_entry_index) = target_entry_index {
                     if current.entry_no == target_entry_index.entry_no {
-                        return Err(ZdbError::invalid_data_format(format!("Link to self, entry:{}, target:{}", current.key, target_entry_key)));
+                        // 自链接同样降级，不再抛错。
+                        return Ok(start_index.clone());
                     }
                     current = target_entry_index;
                     continue;
                 } else {
-                    return Err(ZdbError::invalid_data_format(format!("Can't resolve link target: {}", target_entry_key)));
+                    // 目标确实不存在时不再抛错（否则整个词条加载失败）：降级返回
+                    // 当前的 @@@LINK= 词条本身，由上层渲染成「参见词条」提示。
+                    // 与 Python 版 get_content 的降级行为一致。
+                    return Ok(current);
                 }
             }
             return Ok(current);
@@ -314,6 +320,25 @@ impl<R: Read + Seek> ZdbReader<R> {
         } else {
             return Ok(None);
         }
+    }
+
+    /// 全量精确查找词条 key（对齐 Python 版 `Mdx.lookup_key` 的字符串 `.lower()` 比较）。
+    ///
+    /// 常规 `find_first_match` 依赖 key 块索引的 ICU collation 二分定位；但部分 V3
+    /// 词典的 key 排序与当前 ICU collation 不一致，二分会落空（Python 版对此有
+    /// `_key_block_order(keep_order=False)` 逐块兜底）。`@@@LINK=target` 重定向的
+    /// 目标词条就可能因这种落空而「明明存在却找不到」，导致整个词条加载失败。
+    /// 这里遍历全部词条、按小写相等做精确比较，只在常规查找失败后调用一次。
+    fn find_exact_key_by_scan(&mut self, key: &str) -> crate::Result<Option<KeyIndex>> {
+        let lowered = key.to_lowercase();
+        let count = self.get_entry_count();
+        for entry_no in 0..count {
+            let index = self.get_index(entry_no as EntryNo)?;
+            if index.key.to_lowercase() == lowered {
+                return Ok(Some(index));
+            }
+        }
+        Ok(None)
     }
 
     /// 归一化资源 key：与 Python 版 `_normalize_path` 一致——转小写、反斜杠转正斜杠、

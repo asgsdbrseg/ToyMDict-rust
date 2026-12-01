@@ -394,6 +394,20 @@ fn get_pending_errors(app: AppHandle, state: State<'_, Arc<AppState>>) -> Vec<Ve
     std::mem::take(&mut *pending)
 }
 
+/// 前端在 `listen('js_call')` 注册完成后主动调用，重发启动期 UI。
+///
+/// 启动竞态：setup 线程加载词典后 emit 的 updateUI，可能早于前端 listen 注册
+/// 完成而丢失（emit 是发射后即忘），导致分组下拉框为空。`get_pending_errors`
+/// 的首次 refresh_ui 也可能发生在词典加载完成之前而拿到空分组。这里由前端在
+/// listen 就绪后主动请求一次重发，保证 emit 一定能被收到；与 setup 线程那次
+/// emit 互补，覆盖「listen 快 / 慢」两种时序。
+#[tauri::command]
+fn sync_ui(app: AppHandle, state: State<'_, Arc<AppState>>) {
+    let st = state.inner();
+    refresh_ui(st, &app);
+    init_group_view_inner(st, &app);
+}
+
 #[tauri::command]
 fn switch_group(name: String, app: AppHandle, state: State<'_, Arc<AppState>>) {
     let st = state.inner().clone();
@@ -839,6 +853,7 @@ fn main() {
             open_file,
             open_folder,
             get_pending_errors,
+            sync_ui,
             switch_group,
             search,
             show_entry,

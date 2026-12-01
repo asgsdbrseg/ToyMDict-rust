@@ -223,21 +223,40 @@ impl MdxReader {
     ///
     /// Returns the content as HTML.
     ///
+    /// @@@LINK= 目标缺失时的降级提示，对齐 Python 版 mdx_wrapper.get_content。
+    /// target 来自词典数据，必须做 HTML 转义防止注入。
+    fn format_link_fallback(target: &str) -> String {
+        let mut escaped = String::with_capacity(target.len());
+        html_escape_mdx_text(target, &mut escaped);
+        format!(
+            "<div style=\"padding:8px;color:#888;\">🔗 参见词条：{}</div>",
+            escaped
+        )
+    }
+
     /// # TODO
     ///
     /// Need to rebuild links in HTML to use mdx schema (mdx://)
     pub fn get_html(&mut self, key_index: &KeyIndex) -> Result<String> {
         //TODO Need to rebuild links in html to use mdx schema (mdx://)
+        let raw = self.get_string(key_index, true)?;
+        // @@@LINK= 重定向的目标词条确实不存在时，底层 zdb 会降级返回原始
+        // 「@@@LINK=target」文本（而不再抛错）。这里对齐 Python 版
+        // mdx_wrapper.get_content 的行为，渲染成「参见词条」提示，避免词条空白。
+        if let Some(target) = raw.strip_prefix("@@@LINK=") {
+            let target = target.trim();
+            if !target.is_empty() {
+                return Ok(Self::format_link_fallback(target));
+            }
+        }
         let content_type = self.content_db.meta.db_info.content_type.clone();
         match content_type {
             ContentType::Text => {
                 let mut buffer = String::with_capacity(1024);
-                html_escape_mdx_text(&self.get_string(key_index, true)?, &mut buffer);
+                html_escape_mdx_text(&raw, &mut buffer);
                 Ok(buffer)
             }
-            ContentType::Html => {
-                self.get_string(key_index, true)
-            }
+            ContentType::Html => Ok(raw),
             _ => Err(ZdbError::invalid_data_format("Db content type is not supported")),
         }
     }
@@ -508,6 +527,18 @@ mod tests {
     #[test]
     fn compact样式表空表仍为空() {
         assert!(MdxReader::load_compact_stylesheet("").unwrap().is_empty());
+    }
+
+    /// @@@LINK 目标缺失时降级为「参见词条」提示，对齐 Python 版；且目标文本
+    /// 必须 HTML 转义，防止词典数据里的标签/脚本注入。
+    #[test]
+    fn link降级提示转义目标() {
+        let html = MdxReader::format_link_fallback("貿");
+        assert!(html.contains("参见词条"), "{}", html);
+        assert!(html.contains("貿"), "{}", html);
+        let evil = MdxReader::format_link_fallback("<script>x</script>");
+        assert!(!evil.contains("<script>"), "目标必须转义: {}", evil);
+        assert!(evil.contains("&lt;script&gt;"), "{}", evil);
     }
 }
 

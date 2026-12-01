@@ -17,7 +17,7 @@
 
 use std::io::Cursor;
 
-use byteorder::{LittleEndian, NativeEndian, ReadBytesExt, WriteBytesExt};
+use byteorder::{LittleEndian, BigEndian, ReadBytesExt, WriteBytesExt};
 
 use crate::utils::icu_wrapper::UChar;
 use crate::storage::meta_unit::{MetaUnit, ZdbVersion};
@@ -107,19 +107,19 @@ pub fn wc_get_sort_key( wc_str: &[u8], fold_case: bool, alpha_and_digit_only: bo
             if fold_case {
                 if (ch >= b'A') && (ch <= b'Z') {
                     ch = ch - b'A' + b'a';
-                    cursor_out.write_u16::<NativeEndian>(ch as u16)?;
+                    cursor_out.write_u16::<BigEndian>(ch as u16)?;
                     continue;
                 }
             }
             if alpha_and_digit_only {
                 if ch.is_ascii_alphabetic() || ch.is_ascii_digit() || ch > 127 {
-                    cursor_out.write_u16::<NativeEndian>(ch as u16)?;
+                    cursor_out.write_u16::<BigEndian>(ch as u16)?;
                 }
             }else{
-                cursor_out.write_u16::<NativeEndian>(ch as u16)?;
+                cursor_out.write_u16::<BigEndian>(ch as u16)?;
             }
         }else {
-            cursor_out.write_u16::<NativeEndian>(wc)?;
+            cursor_out.write_u16::<BigEndian>(wc)?;
         }
     }
     return Ok(folded_key);
@@ -137,5 +137,49 @@ pub fn get_sort_key(key: &[u8], meta_info: &MetaUnit) -> Result<Vec<u8>> {
         } else {
                 mb_get_sort_key(key, fold_case, alpha_and_digit_only, &meta_info.db_info.encoding_label)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 回归：wc_get_sort_key 必须以 BigEndian 写 u16 码元，使 sort key 的
+    /// 字节序比较等价于 UTF-16 码点序比较。此前用 NativeEndian（x86=LE），
+    /// 跨字节边界（如 0x8CFF→0x8D00）时低字节进位会颠倒大小关系，导致
+    /// V2 词典 sort key 出现逆序对、二分静默落空（@@@LINK 目标找不到）。
+    fn utf16le(cps: &[u16]) -> Vec<u8> {
+        let mut v = Vec::with_capacity(cps.len() * 2);
+        for &cp in cps {
+            v.extend_from_slice(&cp.to_le_bytes());
+        }
+        v
+    }
+
+    #[test]
+    fn sort_key用大端且码元序单调() {
+        // 单个码元应为大端：0x1234 -> [0x12, 0x34]
+        let one = wc_get_sort_key(&utf16le(&[0x1234]), false, false).unwrap();
+        assert_eq!(one, vec![0x12, 0x34], "sort key 必须按 BigEndian 写出");
+
+        // 跨字节边界的连续码元序列，sort key 必须单调递增（无逆序对）
+        let cps: Vec<u16> = (0x8c00u16..=0x8d00u16).collect();
+        let mut prev: Option<Vec<u8>> = None;
+        for cp in cps {
+            let sk = wc_get_sort_key(&utf16le(&[cp]), true, false).unwrap();
+            if let Some(p) = &prev {
+                assert!(p <= &sk, "码元 U+{:04X} 的 sort key 发生逆序", cp);
+            }
+            prev = Some(sk);
+        }
+    }
+
+    #[test]
+    fn sort_key大小写折叠在大端下仍单调() {
+        // fold_case=true 时 A(0x41) 折为 a(0x61)，仍保持大端且有序
+        let upper = wc_get_sort_key(&utf16le(&[0x41]), true, false).unwrap();
+        let lower = wc_get_sort_key(&utf16le(&[0x61]), true, false).unwrap();
+        assert_eq!(upper, vec![0x00, 0x61]);
+        assert_eq!(upper, lower);
     }
 }

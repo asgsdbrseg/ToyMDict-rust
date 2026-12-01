@@ -16,6 +16,7 @@
     var ARG_NAMES = {
         open_file: [],
         open_folder: [],
+        sync_ui: [],
         get_pending_errors: [],
         get_advanced_search_dicts: [],
         get_protocol_base: [],
@@ -212,12 +213,20 @@
                 }
             }
         });
-        // listen 需要一次 IPC 往返才真正注册完成。后端在 get_pending_errors /
-        // setup 里推送的启动期 UI（分组下拉框）可能在此之前发出而丢失。
-        // 注册完成后派发 pywebviewready，让 app.js 再拉一次：既显示启动期错误，
-        // 也让后端重发 updateUI / renderGroupView，保证首屏就有分组数据。
+        // listen 需要一次 IPC 往返才真正注册完成。后端在 setup 线程加载词典后
+        // emit 的 updateUI（分组下拉框）可能在此之前发出而丢失（emit 发射后即忘），
+        // 这就是「有时启动后分组列表为空」的根因。
+        // 注册完成后做两件事：
+        //   1) 主动 invoke('sync_ui') 让后端重发 updateUI / renderGroupView —— 此时
+        //      listen 已就绪，emit 不会再丢；与 setup 那次 emit 互补，覆盖 listen
+        //      快/慢两种时序。
+        //   2) 派发 pywebviewready，让 app.js 拉取启动期错误弹窗。
         if (ready && typeof ready.then === 'function') {
             ready.then(function () {
+                try {
+                    var sync = invoke('sync_ui');
+                    if (sync && typeof sync.catch === 'function') sync.catch(function () {});
+                } catch (err) {}
                 try {
                     window.dispatchEvent(new Event('pywebviewready'));
                 } catch (err) {
