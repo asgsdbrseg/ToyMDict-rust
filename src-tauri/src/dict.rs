@@ -415,8 +415,8 @@ fn is_safe_resource_path(path: &str) -> bool {
 }
 
 /// MDD 查找候选：原样 / 小写 × 正斜杠 / 反斜杠 × 有无前导分隔符。
-/// V2 会在 libmdx 内部把 `/` 转成 `\`；V3 用 ICU collation，对 `\`/`/`、
-/// 前导斜杠、大小写的组合并不总能命中，故显式枚举。
+/// MDD 资源 key 的分隔符、前导斜杠、大小写写法视词典制作工具而异（同一本里
+/// `\基本\4E00.png` 与 `基本/4e00.png` 可能混用），单一写法不总能命中，故显式枚举。
 fn resource_candidates(file: &str) -> Vec<String> {
     let p = file.trim_start_matches('/').replace('\\', "/");
     let lower = normalize_resource_path(file);
@@ -503,9 +503,10 @@ pub fn get_resource(path: &str, file: &str) -> Result<Option<(Vec<u8>, String)>,
                 return Some(bytes);
             }
         }
-        // ② 归一化逐 key 比对兜底（对齐 Python 版 MDD.get）：V3 ICU collation
-        //    对含中文路径 + 大小写混合的资源（如 基本/600F.png）二分定位会落空，
-        //    这里只在精确查找全部失败后扫一次，避免部分图片 404。
+        // ② 归一化逐 key 比对兜底（对齐 Python 版 MDD.get）：含中文路径 + 大小写
+        //    混合的资源（如 基本/4E00.png）因路径格式差异（前导反斜杠、大小写、
+        //    分隔符）二分定位会落空；V2 UTF-16 词典还曾叠加排序键字节序问题
+        //    （已在 sort_key.rs 修复）。这里只在精确查找全部失败后扫一次，避免图片 404。
         if let Ok(Some(bytes)) = mdd.get_data_by_key_normalized(&decoded) {
             return Some(bytes);
         }

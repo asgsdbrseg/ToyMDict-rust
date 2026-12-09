@@ -1,5 +1,7 @@
 # ToyMDict（Rust + Tauri 重构版）
 
+代码：hy4
+
 用 [raymanzhang/mdx](https://github.com/raymanzhang/mdx)（libmdx）替换原 Python `readmdict.py`，用 Tauri 2 替换 pywebview + 本地 HTTP 服务。前端 `dist/` 全部编译进二进制，**运行时只有一个 exe，无 `_internal`、无安装器、免安装**。
 
 ## 运行

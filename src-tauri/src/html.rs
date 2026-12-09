@@ -47,12 +47,22 @@ fn rewrite_local_path(url: &str) -> String {
     if u.is_empty() || is_pass_through(u) {
         return u.to_string();
     }
-    let mut p = if u.len() >= 7 && u[..7].eq_ignore_ascii_case("file://") {
-        let rest = &u[7..];
-        if rest.starts_with("//") {
-            rest[1..].to_string()
+    // 注意：u 可能含中文路径（如「新华字典（第13版）切图版.css」）。UTF-8 下
+    // 第 7 字节可能落在某个汉字中间，直接写 u[..7] 会因不是字符边界而 panic；
+    // release 是 panic=abort，展开词条时会直接闪退（Python 版用 startswith 无此问题）。
+    // 改用 get(..7) 安全切片：只有前 7 字节确实是 ASCII 的 "file://" 时才剥离。
+    let mut p = if let Some(scheme) = u.get(..7) {
+        if scheme.eq_ignore_ascii_case("file://") {
+            // 前 7 字节已确认是 ASCII 的 "file://"，此处 u[7..] 必在字符边界上。
+            let rest = &u[7..];
+            if rest.starts_with("//") {
+                // rest 以 ASCII "//" 开头，rest[1..] 同样安全。
+                rest[1..].to_string()
+            } else {
+                rest.to_string()
+            }
         } else {
-            rest.to_string()
+            u.to_string()
         }
     } else {
         u.to_string()
@@ -285,6 +295,29 @@ mod tests {
         assert!(out.contains(r#"src="img/a.png""#), "{}", out);
         assert!(out.contains(r#"href="x.png""#), "{}", out);
         assert!(out.contains("url(b.png)"), "{}", out);
+    }
+
+    /// 回归：中文文件名的资源链接（切图版词典的外挂 CSS/图片）曾因 rewrite_local_path
+    /// 里的 u[..7] 在非字符边界处切片而 panic（release=panic=abort → 展开词条即闪退）。
+    /// 现在必须原样保留中文路径且不 panic。
+    #[test]
+    fn 中文文件名资源链接不panic() {
+        let css = "新华字典（第13版）切图版.css";
+        assert_eq!(rewrite_local_path(css), css);
+        let out = rewrite_html_links(&format!(
+            r#"<link rel="stylesheet" href="{}"><img src="e_08340.avif">"#,
+            css
+        ));
+        assert!(out.contains(css), "中文 CSS 路径应原样保留: {}", out);
+        assert!(out.contains(r#"src="e_08340.avif""#), "{}", out);
+    }
+
+    /// file:// 前缀仍要正确剥离（含大写），且不能因中文文件名误判。
+    #[test]
+    fn file前缀剥离仍正常() {
+        assert_eq!(rewrite_local_path("file:///C:/dict/img/a.png"), "C:/dict/img/a.png");
+        // 去掉 file:// 后再去掉前导 /，最终为相对路径
+        assert_eq!(rewrite_local_path("FILE:////share/a.png"), "share/a.png");
     }
 
     #[test]

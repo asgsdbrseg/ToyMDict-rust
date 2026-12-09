@@ -54,6 +54,15 @@ impl StorageBlock {
     /// * `crypto_key` - Encryption key (if applicable)
     /// * `original_data_length` - Expected uncompressed length
     pub fn decode_block(block_data: &mut [u8], crypto_key: &[u8], original_data_length: u32) -> crate::Result<Self> {
+        // 块头固定 8 字节（1 字节压缩/加密方式 + 1 字节加密长度 + 2 保留 + 4 CRC）。
+        // 损坏词典可能给出不足 8 字节的块，以前 block_data[header_length..] 会越界
+        // panic（release=panic=abort → 闪退无报错）。这里先校验再切片。
+        if block_data.len() < 8 {
+            return Err(ZdbError::invalid_data_format(format!(
+                "词典数据块已损坏：块头需要至少 8 字节，实际只有 {} 字节",
+                block_data.len()
+            )));
+        }
         let mut cursor = Cursor::new(&block_data);
         let compression_encryption = cursor.read_u8()?;
         let encrypted_data_length = cursor.read_u8()?;
@@ -66,6 +75,13 @@ impl StorageBlock {
         
         let encryption_method = EncryptionMethod::try_from((compression_encryption&0xF0)>>4)?;
         if encryption_method != EncryptionMethod::None {
+            let enc_len = encrypted_data_length as usize;
+            if enc_len > raw_data.len() {
+                return Err(ZdbError::invalid_data_format(format!(
+                    "词典数据块已损坏：加密长度 {} 超过可用数据 {} 字节",
+                    enc_len, raw_data.len()
+                )));
+            }
             let crypto_key = if crypto_key.is_empty() {
                 ripemd_digest(&data_crc.to_be_bytes())?
             } else {
@@ -73,7 +89,7 @@ impl StorageBlock {
             };
             
             let mut decryptor = get_encryptor(encryption_method, &crypto_key, &[0; 8])?;
-            let input = &mut raw_data[0..encrypted_data_length as usize];
+            let input = &mut raw_data[0..enc_len];
             let mut output = vec![0u8; input.len() as usize];
             decryptor.decrypt(&input, &mut output)?;
             input.copy_from_slice(&output); //input is part of raw_data, now raw_data is decrypted        
@@ -146,5 +162,31 @@ impl StorageBlock {
         writer.write_u32::<BigEndian>(data_crc)?; //data_crc
         writer.write_all(&compressed_data)?;
         Ok(writer.seek(SeekFrom::Current(0))? - pos)
+    }
+}
+
+#[cfg(test)]
+mod corruption_tests {
+    use super::StorageBlock;
+
+    /// 损坏词典可能给出不足 8 字节的块头。修复前 `block_data[header_length..]`
+    /// 会越界 panic（release=panic=abort → 闪退无报错），修复后应返回 Err。
+    #[test]
+    fn short_block_header_returns_error_not_panic() {
+        for len in 0..8 {
+            let mut data = vec![0u8; len];
+            let r = StorageBlock::decode_block(&mut data, &[], 0);
+            assert!(r.is_err(), "长度 {} 的块头应返回 Err，实际 {:?}", len, r);
+        }
+    }
+
+    /// 加密长度字段超过可用数据时也不能越界，应返回 Err。
+    #[test]
+    fn oversized_encrypted_length_returns_error_not_panic() {
+        // 块头 8 字节：compression_encryption 高 4 位=加密方式(1=简单加密)，低 4 位=压缩方式
+        // encrypted_data_length=200，但实际数据只有 8 字节（无负载）
+        let mut data = vec![0x10u8, 200, 0, 0, 0, 0, 0, 0];
+        let r = StorageBlock::decode_block(&mut data, &[1u8; 16], 0);
+        assert!(r.is_err(), "加密长度越界应返回 Err，实际 {:?}", r);
     }
 }

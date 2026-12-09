@@ -97,6 +97,16 @@ impl KeyBlockIndexUnit {
 
         let block_index_data = if meta_info.is_v2() {
             if meta_info.db_info.encryption_type.is_data_encrypted() {
+                // 损坏词典的 key block info 可能声明了不足 8 字节的加密数据块。
+                // 以前这里直接用 raw_data[4..8] / raw_data[8..] 切片，长度不足时
+                // 会 panic；release 构建是 panic=abort，直接闪退且没有任何报错。
+                // 改成先校验长度，不足则返回 InvalidDataFormat，让上层弹窗显示。
+                if raw_data.len() < 8 {
+                    return Err(ZdbError::invalid_data_format(format!(
+                        "词典索引已损坏：加密的 key block info 需要至少 8 字节，实际只有 {} 字节",
+                        raw_data.len()
+                    )));
+                }
                 let mut enc_key = [0;8];
                 enc_key[0..4].copy_from_slice(&raw_data[4..8]);
                 enc_key[4..8].copy_from_slice(&0x3695u32.to_le_bytes());

@@ -288,9 +288,10 @@ impl<R: Read + Seek> ZdbReader<R> {
                 let content = decode_bytes_to_string(&bin_content, &self.content.meta_info.encoding_obj)?;
 
                 let target_entry_key = content[LINK_PREFIX.len()..].trim_end();
-                // 先用常规 collation 二分查找；落空时用全量精确扫描兜底（对齐 Python
-                // 版 lookup_key 的字符串比较），解决部分 V3 词典排序与 ICU collation
-                // 不一致导致目标词条「明明存在却找不到」的问题。
+                // 先用常规二分查找；落空时用全量精确扫描兜底（对齐 Python 版
+                // lookup_key 的字符串比较）。二分落空常见于：V2 UTF-16 词典的排序键
+                // 字节序与物理存储序不一致（见 sort_key.rs），或 V3 词典 key 序与
+                // 当前 ICU collation 不一致——都会让目标词条「明明存在却找不到」。
                 let mut target_entry_index = self.find_first_match(target_entry_key, false, false, true)?;
                 if target_entry_index.is_none() {
                     target_entry_index = self.find_exact_key_by_scan(target_entry_key)?;
@@ -324,8 +325,10 @@ impl<R: Read + Seek> ZdbReader<R> {
 
     /// 全量精确查找词条 key（对齐 Python 版 `Mdx.lookup_key` 的字符串 `.lower()` 比较）。
     ///
-    /// 常规 `find_first_match` 依赖 key 块索引的 ICU collation 二分定位；但部分 V3
-    /// 词典的 key 排序与当前 ICU collation 不一致，二分会落空（Python 版对此有
+    /// 常规 `find_first_match` 依赖排序键二分定位，但部分词典的二分会落空：
+    /// V2 UTF-16 词典曾因排序键按小端写出、与按码点序（大端）存储的 key 块
+    /// 不一致而落空（该字节序问题已在 sort_key.rs 修复，此处保留兜底防御）；
+    /// V3 词典则可能 key 序与当前 ICU collation 不一致而落空（Python 版对此有
     /// `_key_block_order(keep_order=False)` 逐块兜底）。`@@@LINK=target` 重定向的
     /// 目标词条就可能因这种落空而「明明存在却找不到」，导致整个词条加载失败。
     /// 这里遍历全部词条、按小写相等做精确比较，只在常规查找失败后调用一次。
@@ -349,9 +352,10 @@ impl<R: Read + Seek> ZdbReader<R> {
     }
 
     /// 归一化后逐 key 比对的兜底查找（对齐 Python 版 MDD.get 的 _scan_block + 全块扫描）。
-    /// 仅当常规精确/ICU collation 查找失败时调用：遍历全部条目，把每个 key 与查询都
-    /// 归一化后精确比对，命中即取数据。解决 V3 collation 排序下中文路径 + 大小写混合
-    /// 资源（如 `基本/600F.png`）二分定位落空导致的 404。
+    /// 仅当常规精确查找失败时调用：遍历全部条目，把每个 key 与查询都归一化后
+    /// 精确比对，命中即取数据。解决中文路径 + 大小写混合资源（如 `基本/4E00.png`）
+    /// 因路径格式差异（前导反斜杠、大小写、分隔符）二分定位落空导致的 404；
+    /// 对 V2 UTF-16 词典也曾叠加排序键字节序问题（已在 sort_key.rs 修复）。
     pub fn get_data_by_key_normalized(&mut self, key: &str) -> crate::Result<Option<Vec<u8>>> {
         let target = Self::normalize_resource_key(key);
         let count = self.get_entry_count();

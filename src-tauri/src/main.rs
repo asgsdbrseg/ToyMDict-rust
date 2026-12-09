@@ -817,7 +817,13 @@ fn main() {
     // 启动期清理失效词典路径
     {
         let mut cfg = state.config.lock();
-        let before = cfg.all_dicts.len();
+        // 先记录被清理词典的名称，便于用户定位是哪一本失效。
+        let removed_names: Vec<String> = cfg
+            .all_dicts
+            .iter()
+            .filter(|d| !Path::new(&d.id).exists())
+            .map(|d| d.name.clone())
+            .collect();
         cfg.all_dicts.retain(|d| Path::new(&d.id).exists());
         for list in cfg.groups.values_mut() {
             list.retain(|p| Path::new(p).exists());
@@ -826,12 +832,15 @@ fn main() {
         if cfg.groups.is_empty() {
             *cfg = AppConfig::with_defaults();
         }
-        if before != cfg.all_dicts.len() {
+        if !removed_names.is_empty() {
+            // 日志逐条打印名称（供排查），弹窗也列出名称而非只有数量。
+            let joined = removed_names.join("、");
+            state.log(&format!("清理失效词典 {} 本：{}", removed_names.len(), joined));
             state.report_error(
                 "词典文件失效",
                 &format!(
-                    "已清理 {} 条不存在的词典路径（文件可能被移动或重命名）",
-                    before - cfg.all_dicts.len()
+                    "已清理 {} 本不存在的词典（文件可能被移动或重命名）：{}",
+                    removed_names.len(), joined
                 ),
             );
         }

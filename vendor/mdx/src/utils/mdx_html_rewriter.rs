@@ -187,9 +187,11 @@ impl MdxHtmlRewriter {
             }
         }
                
-        // 检查前13个字符中是否包含":", 处理形如"mailto:","tel:","javascript:","data:"等协议
-        let prefix = if url.len() > 13 { &url[..13] } else { url };
-        if prefix.contains(':') {
+        // 检查前13个字节中是否包含":"（scheme 分隔符），处理形如
+        // "mailto:"/"tel:"/"javascript:"/"data:" 等协议。
+        // 旧代码 url[..13] 在中文路径（UTF-8 多字节）上会因不是字符边界而 panic，
+        // release=panic=abort 会直接闪退。改按字节迭代，既无边界问题也更准确。
+        if url.as_bytes().iter().take(13).any(|&b| b == b':') {
             return url.to_string();
         }
         
