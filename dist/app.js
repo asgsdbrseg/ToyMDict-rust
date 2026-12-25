@@ -42,22 +42,7 @@ function updateUI(data) {
     });
 }
 
-// ---------- 菜单 / 搜索 ----------
-function toggleMenu(id) {
-    document.querySelectorAll('.dropdown').forEach(function (el) {
-        if (el.id !== id) el.classList.remove('show');
-    });
-    document.getElementById(id).classList.toggle('show');
-}
-
-document.addEventListener('click', function (e) {
-    if (!e.target.closest('.menu-container')) {
-        document.querySelectorAll('.dropdown').forEach(function (el) {
-            el.classList.remove('show');
-        });
-    }
-});
-
+// ---------- 搜索 ----------
 document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape') {
         // 报错弹窗层级最高（z-index 3000），只要它可见就必须优先关闭。

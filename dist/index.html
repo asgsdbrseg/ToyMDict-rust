@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
+    <meta name="color-scheme" content="light dark">
     <title>ToyMDict</title>
     <link rel="stylesheet" href="style.css">
     <!-- custom.css 由用户手动放在 exe 同目录，经 mdx 协议由 tauri-bridge.js 动态注入 -->
@@ -19,11 +20,7 @@
 <body>
     <div class="toolbar">
         <div class="menu-container">
-            <button class="menu-btn" onclick="toggleMenu('fileMenu')">打开词典 ▼</button>
-            <div id="fileMenu" class="dropdown">
-                <div class="dropdown-item" onclick="pywebview.api.open_file()">打开文件</div>
-                <div class="dropdown-item" onclick="pywebview.api.open_folder()">打开文件夹</div>
-            </div>
+            <button class="menu-btn" onclick="pywebview.api.open_folder()">导入词典</button>
         </div>
         <div class="group-selector">
             <span class="group-label" onclick="showGroupView()">词典分组</span>
@@ -44,7 +41,7 @@
             <div id="resultList"></div>
         </div>
         <div class="content-area">
-            <div id="contentArea" style="flex:1; overflow-y: auto; background: #fff; padding: 10px; scrollbar-gutter: stable;"></div>
+            <div id="contentArea" style="flex:1; overflow-y: auto; padding: 10px; scrollbar-gutter: stable;"></div>
         </div>
     </div>
     <div id="groupView" class="group-view">

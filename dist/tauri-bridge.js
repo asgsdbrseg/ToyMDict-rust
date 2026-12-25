@@ -14,7 +14,6 @@
 
     // Python 版用位置参数，Tauri 用具名参数；这里按方法名还原参数名。
     var ARG_NAMES = {
-        open_file: [],
         open_folder: [],
         sync_ui: [],
         get_pending_errors: [],
@@ -115,8 +114,7 @@
         'Ctrl+Shift+H         开关「双击 Ctrl 取词」',
         'Ctrl+F               聚焦搜索框',
         'Ctrl+Shift+F         高级搜索',
-        'Ctrl+O               导入词典文件',
-        'Ctrl+Shift+O         导入词典文件夹',
+        'Ctrl+O / Ctrl+Shift+O   导入词典文件夹（递归全部 .mdx）',
         'Ctrl+G               词典分组管理',
         'F5 / Ctrl+R          重新载入界面（custom.css 改完可刷新）',
         'Esc                  关闭弹窗 / 图片查看器',
@@ -177,7 +175,8 @@
         }
         if (ctrl && lower === 'o' && !alt) {
             e.preventDefault();
-            safeInvoke(shift ? api.open_folder() : api.open_file());
+            // 唯一导入入口：打开文件夹并递归导入其中全部 .mdx
+            safeInvoke(api.open_folder());
             return;
         }
         if (ctrl && lower === 'g' && !shift && !alt) {

@@ -5,3 +5,12 @@ body { margin: 0; padding: 0; height: auto; }
 img { cursor: zoom-in; }
 /* 全文搜索命中高亮（由 entry.js 按展开后的正则插入） */
 mark.adv-hl { background: #ffd54f; color: inherit; border-radius: 2px; padding: 0 1px; }
+
+/* 词条 iframe 跟随系统深色模式（黑底白字），与安卓版一致。
+   关键：用 :where() 零特异性选择器，仅提供「默认色」。
+   词典自身 CSS（custom.css / 正文内联 style）任意一个显式声明都会覆盖这里，
+   因此不会覆盖词典本身规定的字体/背景颜色，只兜底。 */
+@media (prefers-color-scheme: dark) {
+    :where(html) { color-scheme: dark; background: #000; }
+    :where(body) { background: #000; color: #fff; }
+}

@@ -158,7 +158,7 @@ pub fn escape_html_attribute(s: &str) -> String {
 pub fn dict_info_description_html(desc: &str) -> String {
     format!(
         "<p style='margin-top:8px;'><b>描述:</b></p>\
-         <iframe srcdoc=\"{}\" style='width:100%;height:150px;border:1px solid #e0e0e0;border-radius:4px;background:#fff;'></iframe>",
+         <iframe srcdoc=\"{}\" style='width:100%;height:150px;border:1px solid #e0e0e0;border-radius:4px;background:transparent;color:inherit;'></iframe>",
         escape_html_attribute(desc)
     )
 }
@@ -252,6 +252,7 @@ pub fn build_entry_html(raw: &str, dict_id_enc: &str, iframe_id: &str, base: &st
     let body = rewrite_html_links(raw);
     format!(
         r#"<!DOCTYPE html><html><head><meta charset="UTF-8">
+<meta name="color-scheme" content="light dark">
 <link rel="stylesheet" href="{base}/static/custom.css">
 <link rel="stylesheet" href="{base}/static/entry.css">
 <base href="{base}/mdd/{dict}/">
@@ -333,6 +334,7 @@ mod tests {
     fn 词条骨架包含样式脚本与base() {
         let h = build_entry_html("<u>南朝</u><u>宋</u>", "D%3A%2Fa", "dict-iframe-0", "mdx://localhost");
         assert!(h.contains(r#"<base href="mdx://localhost/mdd/D%3A%2Fa/">"#));
+        assert!(h.contains(r#"<meta name="color-scheme" content="light dark">"#));
         assert!(h.contains("/static/custom.css"));
         assert!(h.contains("/static/entry.js"));
         assert!(h.contains(r#"data-iframe-id="dict-iframe-0""#));

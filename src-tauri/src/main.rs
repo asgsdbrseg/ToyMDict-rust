@@ -335,20 +335,8 @@ fn set_global_hotkey_enabled(enabled: bool) -> bool {
     hotkey::is_enabled()
 }
 
-#[tauri::command]
-fn open_file(app: AppHandle, state: State<'_, Arc<AppState>>) {
-    let st = state.inner().clone();
-    app.dialog()
-        .file()
-        .add_filter("MDict 词典", &["mdx"])
-        .pick_files(move |files: Option<Vec<FilePath>>| {
-            let Some(files) = files else { return };
-            let paths: Vec<String> = files.iter().map(path_string).collect();
-            let ap = app.clone();
-            std::thread::spawn(move || import_paths(&st, &ap, paths));
-        });
-}
-
+/// 导入词典文件夹（唯一入口）：递归收集文件夹下全部 .mdx，只记录真实路径。
+/// 遵守最高指令：绝不复制词典文件。
 #[tauri::command]
 fn open_folder(app: AppHandle, state: State<'_, Arc<AppState>>) {
     let st = state.inner().clone();
@@ -362,8 +350,9 @@ fn open_folder(app: AppHandle, state: State<'_, Arc<AppState>>) {
     });
 }
 
+/// 递归导入文件夹下全部 .mdx（深度上限与安卓版一致为 12，防止异常目录结构）。
 fn collect_mdx(dir: &Path, out: &mut Vec<String>, depth: usize) {
-    if depth > 3 {
+    if depth > 12 {
         return;
     }
     if let Ok(rd) = fs::read_dir(dir) {
@@ -811,27 +800,35 @@ fn cancel_advanced_search(app: AppHandle, state: State<'_, Arc<AppState>>) -> Va
     json!({ "ok": true })
 }
 
+/// 启动期清理失效词典路径，返回被清理的词典名称列表（供提示）。
+/// 关键：无分组时只清空 current_group，绝不重置整个配置——
+/// 否则未创建分组时导入的词典记录（all_dicts）会在下次启动被抹掉，
+/// 表现为「导入词典不会写入 dict_groups.json」。
+fn cleanup_invalid_dicts(cfg: &mut AppConfig) -> Vec<String> {
+    let removed_names: Vec<String> = cfg
+        .all_dicts
+        .iter()
+        .filter(|d| !Path::new(&d.id).exists())
+        .map(|d| d.name.clone())
+        .collect();
+    cfg.all_dicts.retain(|d| Path::new(&d.id).exists());
+    for list in cfg.groups.values_mut() {
+        list.retain(|p| Path::new(p).exists());
+    }
+    cfg.excluded.retain(|p| Path::new(p).exists());
+    if cfg.groups.is_empty() {
+        cfg.current_group.clear();
+    }
+    removed_names
+}
+
 fn main() {
     let state = AppState::new();
 
     // 启动期清理失效词典路径
     {
         let mut cfg = state.config.lock();
-        // 先记录被清理词典的名称，便于用户定位是哪一本失效。
-        let removed_names: Vec<String> = cfg
-            .all_dicts
-            .iter()
-            .filter(|d| !Path::new(&d.id).exists())
-            .map(|d| d.name.clone())
-            .collect();
-        cfg.all_dicts.retain(|d| Path::new(&d.id).exists());
-        for list in cfg.groups.values_mut() {
-            list.retain(|p| Path::new(p).exists());
-        }
-        cfg.excluded.retain(|p| Path::new(p).exists());
-        if cfg.groups.is_empty() {
-            *cfg = AppConfig::with_defaults();
-        }
+        let removed_names = cleanup_invalid_dicts(&mut cfg);
         if !removed_names.is_empty() {
             // 日志逐条打印名称（供排查），弹窗也列出名称而非只有数量。
             let joined = removed_names.join("、");
@@ -859,7 +856,6 @@ fn main() {
             open_devtools,
             get_global_hotkey_enabled,
             set_global_hotkey_enabled,
-            open_file,
             open_folder,
             get_pending_errors,
             sync_ui,
@@ -897,4 +893,48 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("启动 ToyMDict 失败");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 无分组时启动清理不抹掉导入的词典记录() {
+        let tmp = std::env::temp_dir().join(format!("toymdict-cfg-{}", std::process::id()));
+        let _ = fs::create_dir_all(&tmp);
+        let good = tmp.join("good.mdx");
+        let _ = fs::write(&good, b"fake");
+        let mut cfg = AppConfig::with_defaults();
+        cfg.all_dicts = vec![
+            DictMeta { id: good.to_string_lossy().into_owned(), name: "good".into() },
+            DictMeta { id: tmp.join("missing.mdx").to_string_lossy().into_owned(), name: "missing".into() },
+        ];
+        cfg.current_group = "已删除分组".into();
+        let removed = cleanup_invalid_dicts(&mut cfg);
+        assert_eq!(removed, vec!["missing".to_string()]);
+        // 无分组时只清 current_group，all_dicts 中有效词典必须保留
+        assert_eq!(cfg.current_group, "");
+        assert_eq!(cfg.all_dicts.len(), 1);
+        assert_eq!(cfg.all_dicts[0].name, "good");
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn 递归收集深层目录全部mdx() {
+        let tmp = std::env::temp_dir().join(format!("toymdict-walk-{}-{}", std::process::id(), 7));
+        let deep = tmp.join("a/b/c/d/e");
+        let _ = fs::create_dir_all(&deep);
+        let f1 = tmp.join("1.mdx");
+        let f2 = deep.join("2.MDX");
+        let _ = fs::write(&f1, b"x");
+        let _ = fs::write(&f2, b"x");
+        let _ = fs::write(tmp.join("ignore.mdd"), b"x");
+        let mut out = Vec::new();
+        collect_mdx(&tmp, &mut out, 0);
+        assert_eq!(out.len(), 2, "应递归收集全部层级的 .mdx（含大写扩展名）");
+        assert!(out.iter().any(|p| p.ends_with("1.mdx")));
+        assert!(out.iter().any(|p| p.ends_with("2.MDX")));
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }
