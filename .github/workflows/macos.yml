@@ -293,23 +293,23 @@ jobs:
   # ============================================================
 
   release:
-    name: Create draft release
+  name: Create draft release
 
-    needs:
-      - check-release
-      - build-macos
+  needs:
+    - check-release
+    - build-macos
 
-    if: >-
-      ${{
-        success() &&
-        needs.check-release.outputs.create_release == 'true'
-      }}
+  if: >-
+    ${{
+      success() &&
+      github.repository == 'ORIGINAL_OWNER/ToyMDict-rust' &&
+      needs.check-release.outputs.create_release == 'true'
+    }}
 
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+  runs-on: ubuntu-latest
 
-    permissions:
-      contents: write
+  permissions:
+    contents: write
 
     concurrency:
       group: rust-release-${{ needs.check-release.outputs.release_tag }}
