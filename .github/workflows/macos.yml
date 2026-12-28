@@ -56,6 +56,7 @@ jobs:
         id: settings
         shell: bash
         env:
+          IS_FORK: ${{ github.event.repository.fork }}
           EVENT_NAME: ${{ github.event_name }}
           MANUAL_RELEASE: ${{ inputs.create_release }}
           MANUAL_TAG: ${{ inputs.release_tag }}
@@ -85,6 +86,12 @@ jobs:
               RELEASE_TAG="$GITHUB_REF_NAME"
             fi
 
+          fi
+
+          if [[ "$IS_FORK" != "false" && "$CREATE_RELEASE" == "true" ]]; then
+            echo "::notice::Fork build only. Draft releases are disabled."
+            CREATE_RELEASE=false
+            RELEASE_TAG=""
           fi
 
           if [[ "$CREATE_RELEASE" == "true" ]]; then
@@ -156,7 +163,7 @@ jobs:
       matrix:
         include:
           - name: macos-arm64
-            runner: macos-26
+            runner: macos-15
             target: aarch64-apple-darwin
             architecture: arm64
 
@@ -293,23 +300,24 @@ jobs:
   # ============================================================
 
   release:
-  name: Create draft release
+    name: Create draft release
 
-  needs:
-    - check-release
-    - build-macos
+    needs:
+      - check-release
+      - build-macos
 
-  if: >-
-    ${{
-      success() &&
-      github.repository == 'ORIGINAL_OWNER/ToyMDict-rust' &&
-      needs.check-release.outputs.create_release == 'true'
-    }}
+    if: >-
+      ${{
+        success() &&
+        github.event.repository.fork == false &&
+        needs.check-release.outputs.create_release == 'true'
+      }}
 
-  runs-on: ubuntu-latest
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
 
-  permissions:
-    contents: write
+    permissions:
+      contents: write
 
     concurrency:
       group: rust-release-${{ needs.check-release.outputs.release_tag }}
